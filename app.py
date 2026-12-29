@@ -94,31 +94,43 @@ with st.sidebar:
             from src.document_processor import load_documents, split_documents
             from src.vector_store import add_documents, clear_vector_store
 
-            saved_files = []
-            for uf in uploaded_files:
-                tmp_path = Path(tempfile.gettempdir()) / uf.name
-                with open(tmp_path, "wb") as f:
-                    f.write(uf.getbuffer())
-                saved_files.append(str(tmp_path))
+            saved_files = []  # [(临时路径, 原始文件名)]
+            try:
+                for uf in uploaded_files:
+                    # 用随机临时文件名，避免多人/同名文件互相覆盖；
+                    # 原始文件名只用于来源展示，不拼进路径
+                    suffix = Path(uf.name).suffix
+                    with tempfile.NamedTemporaryFile(
+                        delete=False, suffix=suffix
+                    ) as tmp:
+                        tmp.write(uf.getbuffer())
+                        saved_files.append((tmp.name, uf.name))
 
-            docs = load_documents(saved_files)
-            if not docs:
-                st.error("文档加载失败，请检查文件格式。")
-            else:
-                chunks = split_documents(docs)
-                count = add_documents(chunks)
-                st.success(f"✅ 成功导入 {len(saved_files)} 个文件，共 {count} 个文本块")
+                docs = load_documents([p for p, _ in saved_files])
+                # 来源显示原始文件名，而不是临时路径
+                name_by_path = dict(saved_files)
+                for doc in docs:
+                    src = doc.metadata.get("source")
+                    if src in name_by_path:
+                        doc.metadata["source"] = name_by_path[src]
 
-                # 清理临时文件
-                for p in saved_files:
+                if not docs:
+                    st.error("文档加载失败，请检查文件格式。")
+                else:
+                    chunks = split_documents(docs)
+                    count = add_documents(chunks)
+                    st.success(
+                        f"✅ 成功导入 {len(saved_files)} 个文件，新增 {count} 个文本块"
+                        "（重复内容会自动跳过）"
+                    )
+                    get_rag_components.clear()
+                    refresh_kb_state()
+            finally:
+                for p, _ in saved_files:
                     try:
                         os.remove(p)
                     except OSError:
                         pass
-
-                # 清除缓存以重新加载
-                get_rag_components.clear()
-                refresh_kb_state()
 
     if col2.button("🗑️ 清空知识库", use_container_width=True):
         from src.vector_store import clear_vector_store
@@ -134,7 +146,11 @@ with st.sidebar:
             st.info("知识库原本就是空的")
 
     # ---- 知识库状态 ----
-    refresh_kb_state()
+    # 只在首次加载时查一次；导入/清空/加载示例后都会主动 refresh，
+    # 避免每次 rerun 都触发嵌入模型加载导致界面卡顿
+    if "kb_stats_checked" not in st.session_state:
+        refresh_kb_state()
+        st.session_state.kb_stats_checked = True
     stats = st.session_state.kb_stats
     if stats["exists"] and stats["document_count"] > 0:
         st.success(f"📊 已存储 {stats['document_count']} 个文本块")
@@ -226,6 +242,9 @@ if question := st.chat_input("请输入您的问题..."):
             except Exception as e:
                 answer = f"❌ 出错了: {e}"
                 sources = []
+                st.session_state["last_answer_ok"] = False
+            else:
+                st.session_state["last_answer_ok"] = True
 
         st.markdown(answer)
 
@@ -239,7 +258,9 @@ if question := st.chat_input("请输入您的问题..."):
     st.session_state.messages.append(
         {"role": "assistant", "content": answer, "sources": sources}
     )
-    st.session_state.history.append((question, answer))
+    # 出错的回答不进对话历史，避免污染后续上下文
+    if st.session_state.get("last_answer_ok", True):
+        st.session_state.history.append((question, answer))
 
 # ---------- 底部操作 ----------
 st.divider()

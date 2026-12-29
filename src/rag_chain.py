@@ -93,7 +93,11 @@ def create_rag_chain(vector_store):
         question = input_dict["question"]
         history = input_dict.get("history", [])
 
-        docs = retriever.invoke(question)
+        # ask() 已检索过时直接复用，避免同一问题检索两遍、
+        # 且保证展示的来源就是实际喂给模型的上下文
+        docs = input_dict.get("docs")
+        if docs is None:
+            docs = retriever.invoke(question)
         return {
             "context": _format_docs(docs),
             "history": _format_history(history),
@@ -117,10 +121,11 @@ def ask(
     """
     history = history or []
 
-    answer = chain.invoke({"question": question, "history": history})
-
     docs = []
+    payload = {"question": question, "history": history}
     if vector_store:
         docs = vector_store.similarity_search(question, k=Config.RETRIEVER_TOP_K)
+        payload["docs"] = docs
 
+    answer = chain.invoke(payload)
     return answer, docs

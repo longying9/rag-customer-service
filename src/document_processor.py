@@ -50,8 +50,10 @@ def split_documents(
     chunk_overlap: int | None = None,
 ) -> List[Document]:
     """将文档切分为适合检索的文本块。"""
-    chunk_size = chunk_size or Config.CHUNK_SIZE
-    chunk_overlap = chunk_overlap or Config.CHUNK_OVERLAP
+    if chunk_size is None:
+        chunk_size = Config.CHUNK_SIZE
+    if chunk_overlap is None:
+        chunk_overlap = Config.CHUNK_OVERLAP
 
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,

@@ -37,6 +37,8 @@ class Config:
     def validate(cls) -> list[str]:
         """验证必要的配置是否完整，返回缺失项列表。"""
         errors = []
+        if cls.LLM_PROVIDER not in ("dashscope", "openai"):
+            errors.append(f"不支持的 LLM_PROVIDER: {cls.LLM_PROVIDER}（应为 dashscope 或 openai）")
         if cls.LLM_PROVIDER == "dashscope" and not cls.DASHSCOPE_API_KEY:
             errors.append("DASHSCOPE_API_KEY 未设置")
         if cls.LLM_PROVIDER == "openai" and not cls.OPENAI_API_KEY:

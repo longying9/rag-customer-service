@@ -2,6 +2,7 @@
 向量数据库管理，基于 ChromaDB。
 """
 
+import hashlib
 import os
 import shutil
 from typing import List, Optional
@@ -64,12 +65,42 @@ def add_documents(
     collection_name: str = "customer_service_kb",
 ) -> int:
     """向现有向量数据库添加文档。返回已存储的文档块数量。"""
+    # 用内容哈希做确定性 ID，重复导入同一文件时跳过已存在的文本块
+    ids = [
+        hashlib.sha256(
+            f"{doc.metadata.get('source', '')}\x00{doc.page_content}".encode("utf-8")
+        ).hexdigest()
+        for doc in documents
+    ]
+    # 同一批次内也可能有重复块，先去重
+    seen: set[str] = set()
+    unique_docs, unique_ids = [], []
+    for doc, doc_id in zip(documents, ids):
+        if doc_id not in seen:
+            seen.add(doc_id)
+            unique_docs.append(doc)
+            unique_ids.append(doc_id)
+
+    if not unique_docs:
+        return 0
     store = load_vector_store(collection_name)
     if store is None:
-        store = create_vector_store(documents, collection_name)
-        return len(documents)
-    store.add_documents(documents)
-    return len(documents)
+        # 首次建库直接带确定性 ID 写入，之后重复导入才能判重
+        Chroma.from_documents(
+            documents=unique_docs,
+            embedding=get_embeddings(),
+            persist_directory=Config.CHROMA_PERSIST_DIR,
+            collection_name=collection_name,
+            ids=unique_ids,
+        )
+        return len(unique_docs)
+    existing = set(store._collection.get(ids=unique_ids).get("ids", []))
+
+    new_docs = [d for d, i in zip(unique_docs, unique_ids) if i not in existing]
+    new_ids = [i for i in unique_ids if i not in existing]
+    if new_docs:
+        store.add_documents(new_docs, ids=new_ids)
+    return len(new_docs)
 
 
 def clear_vector_store() -> bool:
@@ -90,4 +121,4 @@ def get_store_stats() -> dict:
         count = store._collection.count()
         return {"exists": True, "document_count": count}
     except Exception:
-        return {"exists": True, "document_count": "未知"}
+        return {"exists": True, "document_count": 0}
